@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simple Hisaab</title>
+<link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#140f22;--card:#1f1833;--line:#3a2f5c;--ink:#f1edfb;--mute:#a79dc4;--pur:#a678ff;--in:#4ddca0;--out:#ff7d93;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Mukta,system-ui,sans-serif;padding:16px;max-width:1100px;margin:auto}
+header,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+header{justify-content:space-between}
+h1{font-weight:800}h2{font-size:1.2rem;margin-bottom:10px}
+section,.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:14px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.stat b{display:block;font-size:clamp(1rem,4vw,1.7rem);overflow-wrap:anywhere}
+.hero{grid-column:1/-1;border-left:6px double var(--pur);background:repeating-linear-gradient(var(--card) 0 31px,var(--line) 32px)}
+.hero b{font-size:clamp(2rem,10vw,3.4rem)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+label{font-size:.85rem;color:var(--mute);display:block}
+input,select,textarea{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit}
+button{background:none;color:var(--ink);border:1.5px solid var(--pur);border-radius:99px;padding:7px 16px;font:600 .95rem Mukta,system-ui;cursor:pointer;transition:.18s}
+button:hover,button.on{background:var(--pur);color:#140f22}button:active{transform:scale(.93)}button:disabled{opacity:.5}
+:focus-visible{outline:2px solid var(--pur);outline-offset:2px}
+.wide{overflow-x:auto}table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.in{color:var(--in)}.out{color:var(--out)}
+.bar{height:7px;background:var(--pur);border-radius:9px;transition:width .4s}
+#msg{position:fixed;bottom:16px;left:16px;right:16px;max-width:520px;margin:auto;background:#2c2148;border:1px solid var(--pur);border-radius:10px;padding:10px 14px;z-index:5}
+[hidden]{display:none!important}
+@media(max-width:700px){
+ #hist thead{display:none}#hist tr{display:block;border:1px solid var(--line);border-radius:10px;margin-bottom:10px}
+ #hist td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 10px;text-align:right}
+ #hist td:before{content:attr(data-l);color:var(--mute);text-align:left}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><h1>Simple Hisaab</h1><div class="row"><span id="status"></span><button id="syncBtn">Sync now</button><button id="outBtn">Log out</button></div></header>
+
+<section id="auth">
+<h2>Log in to save to the cloud</h2>
+<form id="authForm" class="grid">
+<label>Email<input type="email" id="email" value="faix42674@gmail.com" required autocomplete="email"></label>
+<label>Password (6+ characters)<input type="password" id="pass" required minlength="6" autocomplete="current-password"></label>
+<div class="row"><button value="in">Log in</button><button value="up">Sign up</button></div>
+</form>
+<details><summary>Supabase setup</summary>
+<form id="cfgForm" class="grid">
+<label>Project URL<input type="url" id="url" required placeholder="https://xxxx.supabase.co"></label>
+<label>Publishable key<input id="key" required placeholder="sb_publishable_..."></label>
+<div class="row"><button>Save connection</button><button type="button" id="sqlBtn">Copy setup SQL</button></div>
+</form>
+<p>Run the SQL once in Supabase → SQL Editor.</p>
+</details>
+<p>Without logging in, entries stay on this device only.</p>
+</section>
+
+<div class="stats">
+<div class="stat hero">Available balance<b id="bal"></b></div>
+<div class="stat">Total income<b id="inc" class="in"></b></div>
+<div class="stat">Total expenses<b id="exp" class="out"></b></div>
+<div class="stat">This month's expenses<b id="mon" class="out"></b></div>
+</div>
+
+<section><h2 id="formTitle">Add transaction</h2>
+<form id="txForm" class="grid">
+<label>Type<select id="type"><option value="expense">Expense</option><option value="income">Income</option></select></label>
+<label>Item / Purpose<input id="item" required maxlength="100" placeholder="What did you buy or receive?"></label>
+<label>Person / Shop<input id="party" required maxlength="100" list="parties" placeholder="Paid to / received from"><datalist id="parties"></datalist></label>
+<label>Category<select id="cat"></select></label>
+<label id="customBox" hidden>New category<input id="custom" maxlength="40"></label>
+<label>Amount (₹)<input id="amount" type="number" inputmode="decimal" step="0.01" min="0.01" max="999999999" required></label>
+<label>Date<input id="date" type="date" required min="1900-01-01" max="2100-12-31"></label>
+<label>Payment method<select id="method"><option>Cash</option><option>UPI</option><option>Bank Transfer</option><option>Card</option></select></label>
+<label>Notes (optional)<textarea id="notes" rows="1" maxlength="500"></textarea></label>
+<div class="row"><button id="saveBtn">Save transaction</button><button type="button" id="cancel" hidden>Cancel edit</button></div>
+</form></section>
+
+<section><h2>History</h2>
+<div class="grid">
+<label>Search<input id="q" type="search"></label>
+<label>Category<select id="fCat"></select></label>
+<label>Month<input id="fMonth" type="month"></label>
+<label>Type<select id="fType"><option value="">Income and expense</option><option value="income">Income</option><option value="expense">Expense</option></select></label>
+</div>
+<p><button id="clear">Clear filters</button> <span id="count"></span></p>
+<table id="hist"><thead><tr><th>Date<th>Item / Purpose<th>Person / Shop<th>Category<th>Type<th>Amount<th>Method<th>Actions</tr></thead><tbody></tbody></table>
+</section>
+
+<section><h2>Reports</h2>
+<div class="row" id="tabs"><button data-r="day" class="on">Daily</button><button data-r="month">Monthly</button><button data-r="cat">Categories</button><button data-r="party">People / shops</button></div>
+<label>Month for daily, category and people reports (blank = all time)<input type="month" id="rMonth"></label>
+<p>Remaining balance: <b id="rBal"></b></p>
+<div id="report" class="wide"></div>
+</section>
+
+<section><h2>Backup and export</h2>
+<div class="row"><button id="csv">Export CSV</button><button id="json">Download JSON backup</button><button id="impBtn">Import JSON backup</button><input type="file" id="file" accept=".json,application/json" hidden></div>
+</section>
+<div id="msg" role="status" hidden></div>
+
+<script type="text/plain" id="sql">create table if not exists public.transactions (
+  id uuid not null,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  type text not null check (type in ('income','expense')),
+  item text not null check (char_length(item) between 1 and 100),
+  party text not null check (char_length(party) between 1 and 100),
+  category text not null check (char_length(category) between 1 and 40),
+  amount numeric(12,2) not null check (amount > 0),
+  tdate date not null,
+  method text not null check (method in ('Cash','UPI','Bank Transfer','Card')),
+  notes text not null default '' check (char_length(notes) <= 500),
+  primary key (user_id, id)
+);
+alter table public.transactions enable row level security;
+revoke all on public.transactions from anon;
+grant select, insert, update, delete on public.transactions to authenticated;
+drop policy if exists "own rows" on public.transactions;
+create policy "own rows" on public.transactions for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);</script>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Optional: paste your values here so every device is preconfigured
+const SUPABASE_URL='https://dqcdgvbfhjcmynvvjfxq.supabase.co', SUPABASE_KEY='sb_publishable_6W1srnj7Upc9w2dO1r8IUw_7CyOol7h';
+
+const $=id=>document.getElementById(id);
+const CATS={expense:['Travel','Ration / Groceries','Courier','Payments','Food & Refreshments','Fuel','Accommodation','Shopping','Medical','Utilities / Bills','Other Expense'],income:['Received Income','Salary','Sales / Business','Refund','Commission','Other Income']};
+const METHODS=['Cash','UPI','Bank Transfer','Card'];
+const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{say('Device storage is full or blocked. Download a backup now.')}};
+
+let sb=null, uid=read('sh_last',null), data, editId=null, tab='day', busy=false, again=false, timer;
+const storeKey=u=>'sh_'+(u||'guest');
+const load=()=>{data=read(storeKey(uid),{tx:[],del:[]})};
+const save=()=>write(storeKey(uid),data);
+
+function say(t){$('msg').textContent=t;$('msg').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('msg').hidden=true,5000)}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const inr=n=>n.toLocaleString('en-IN',{style:'currency',currency:'INR'});
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const uuid=()=>crypto.randomUUID?crypto.randomUUID():'10000000-1000-4000-8000-100000000000'.replace(/[018]/g,c=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));
+const sum=(a,t)=>a.reduce((s,x)=>x.type===t?s+Math.round(x.amount*100):s,0)/100;
+const net=a=>(Math.round(sum(a,'income')*100)-Math.round(sum(a,'expense')*100))/100;
+
+function clean(x){
+  const s=(v,n)=>String(v??'').trim().slice(0,n);
+  const t={id:/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x.id)?x.id.toLowerCase():uuid(),type:x.type,item:s(x.item,100),party:s(x.party,100),category:s(x.category,40),amount:Math.round(Number(x.amount)*100)/100,tdate:s(x.tdate,10),method:x.method,notes:s(x.notes,500)};
+  const d=new Date(t.tdate+'T00:00:00Z');
+  const ok=CATS[t.type]&&t.item&&t.party&&t.category&&t.amount>0&&t.amount<=999999999&&METHODS.includes(t.method)&&/^\d{4}-\d\d-\d\d$/.test(t.tdate)&&!isNaN(d)&&d.toISOString().startsWith(t.tdate)&&t.tdate>='1900-01-01'&&t.tdate<='2100-12-31';
+  return ok?t:null;
+}
+
+function fillCats(sel){
+  const type=$('type').value;
+  const list=[...new Set([...CATS[type],...data.tx.filter(x=>x.type===type).map(x=>x.category),...(sel?[sel]:[])])];
+  $('cat').innerHTML=list.map(c=>`<option>${esc(c)}</option>`).join('')+'<option value="__new">+ Custom category</option>';
+  if(sel)$('cat').value=sel;
+  $('customBox').hidden=true;$('custom').required=false;
+}
+function resetForm(){
+  editId=null;$('txForm').reset();$('date').value=today();fillCats();
+  $('formTitle').textContent='Add transaction';$('cancel').hidden=true;
+}
+
+function table(head,rows){
+  return rows.length?`<table><tr>${head.map(h=>`<th>${h}`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}`).join('')}</tr>`).join('')}</table>`:'<p>No entries yet. Add a transaction above.</p>';
+}
+function group(a,key){const g={};a.forEach(x=>(g[key(x)]??=[]).push(x));return Object.entries(g)}
+
+function render(){
+  const a=[...data.tx].sort((x,y)=>y.tdate.localeCompare(x.tdate));
+  $('bal').textContent=$('rBal').textContent=inr(net(a));
+  $('inc').textContent=inr(sum(a,'income'));$('exp').textContent=inr(sum(a,'expense'));
+  $('mon').textContent=inr(sum(a.filter(x=>x.tdate.startsWith(today().slice(0,7))),'expense'));
+
+  const old=$('fCat').value, cats=[...new Set(a.map(x=>x.category))].sort();
+  $('fCat').innerHTML='<option value="">All categories</option>'+cats.map(c=>`<option>${esc(c)}</option>`).join('');
+  $('fCat').value=cats.includes(old)?old:'';
+  $('parties').innerHTML=[...new Set(a.map(x=>x.party))].map(p=>`<option value="${esc(p)}">`).join('');
+
+  const q=$('q').value.trim().toLowerCase(),c=$('fCat').value,m=$('fMonth').value,t=$('fType').value;
+  const shown=a.filter(x=>(!c||x.category===c)&&(!t||x.type===t)&&x.tdate.startsWith(m)&&[x.item,x.party,x.category,x.method,x.notes,x.amount].join(' ').toLowerCase().includes(q));
+  $('count').textContent=`${shown.length} entries, net ${inr(net(shown))}`;
+  document.querySelector('#hist tbody').innerHTML=shown.map(x=>{
+    const cells=[['Date',x.tdate.split('-').reverse().join('/')],['Item',esc(x.item)+(x.notes?`<br><small>${esc(x.notes)}</small>`:'')],['Person / Shop',esc(x.party)],['Category',esc(x.category)],['Type',x.type==='income'?'Income':'Expense'],['Amount',`<b class="${x.type==='income'?'in':'out'}">${inr(x.amount)}</b>`],['Method',x.method],['Actions',`<span><button data-edit="${x.id}">Edit</button> <button data-del="${x.id}">Delete</button></span>`]];
+    return '<tr>'+cells.map(([l,v])=>`<td data-l="${l}">${v}</td>`).join('')+'</tr>';
+  }).join('')||'<tr><td colspan="8">No matching transactions.</td></tr>';
+
+  const r=a.filter(x=>x.tdate.startsWith($('rMonth').value));
+  const io=g=>[inr(sum(g,'income')),inr(sum(g,'expense'))];
+  let html;
+  if(tab==='day')html=table(['Date','Income','Expense','Net','Details'],group(r,x=>x.tdate).map(([d,g])=>[d,...io(g),inr(net(g)),`<details><summary>${g.length}</summary>${g.map(x=>`${esc(x.item)} (${esc(x.party)}): ${x.type==='income'?'+':'−'}${inr(x.amount)}`).join('<br>')}</details>`]));
+  if(tab==='month')html=table(['Month','Income','Expense','Net'],group(a,x=>x.tdate.slice(0,7)).map(([k,g])=>[k,...io(g),inr(net(g))]));
+  if(tab==='cat'){
+    const e=r.filter(x=>x.type==='expense'),total=sum(e,'expense');
+    html=table(['Category','Spent','Share'],group(e,x=>x.category).sort((x,y)=>sum(y[1],'expense')-sum(x[1],'expense')).map(([k,g])=>{const p=sum(g,'expense')/total*100;return[esc(k),inr(sum(g,'expense')),`${p.toFixed(1)}%<div class="bar" style="width:${p}%"></div>`]}));
+  }
+  if(tab==='party')html=table(['Person / Shop','You received','You paid','History'],group(r,x=>x.party).map(([k,g])=>[esc(k),...io(g),`<button data-party="${esc(k)}">View ${g.length}</button>`]));
+  $('report').innerHTML=html;
+}
+
+function ui(){
+  $('auth').hidden=!!uid;$('outBtn').hidden=$('syncBtn').hidden=!uid;
+  const n=data.tx.filter(x=>x.p).length+data.del.length;
+  $('status').textContent=!uid?'This device only':busy?'Syncing…':!navigator.onLine?`Offline, ${n} waiting`:n?`${n} waiting to sync`:'Saved to cloud';
+}
+const refresh=()=>{ui();render()};
+
+async function sync(){
+  if(!sb||!uid||!navigator.onLine)return ui();
+  if(busy){again=true;return}
+  busy=true;ui();
+  const me=uid,check=r=>{if(r.error)throw r.error;if(me!==uid)throw new Error('Account changed');return r.data};
+  try{
+    const {data:s}=await sb.auth.getSession();
+    if(!s.session||s.session.user.id!==me)throw new Error('Please log in again');
+    const table=()=>sb.from('transactions');
+    for(const id of [...data.del]){check(await table().delete().eq('user_id',me).eq('id',id));data.del=data.del.filter(d=>d!==id);save()}
+    const pending=data.tx.filter(x=>x.p).map(x=>({...x}));
+    if(pending.length){
+      check(await table().upsert(pending.map(({p,...x})=>({...x,user_id:me})),{onConflict:'user_id,id'}));
+      data.tx.forEach(x=>{if(pending.some(y=>y.id===x.id&&y.p===x.p))delete x.p});save();
+    }
+    let all=[],rows;
+    do{rows=check(await table().select('id,type,item,party,category,amount,tdate,method,notes').order('id').range(all.length,all.length+999));all.push(...rows)}while(rows.length);
+    const map=new Map(all.map(x=>[x.id,{...x,amount:Number(x.amount)}]));
+    data.tx.filter(x=>x.p).forEach(x=>map.set(x.id,x));
+    data.del.forEach(id=>map.delete(id));
+    data.tx=[...map.values()];save();
+  }catch(e){say('Sync failed. Your entries are safe on this device. '+e.message)}
+  busy=false;refresh();
+  if(again){again=false;sync()}
+}
+
+function setUser(user){
+  const id=user?.id||null;
+  if(id!==uid){uid=id;write('sh_last',id);load();resetForm()}
+  if(id){
+    const g=read(storeKey(null),{tx:[],del:[]});
+    if(g.tx.length&&confirm(`Add ${g.tx.length} entries saved on this device to ${user.email}?`)){
+      const have=new Set(data.tx.map(x=>x.id));
+      data.tx.push(...g.tx.filter(x=>!have.has(x.id)));save();write(storeKey(null),{tx:[],del:[]});
+    }
+  }
+  refresh();sync();
+}
+
+function connect(){
+  const c=read('sh_cfg',{}),url=SUPABASE_URL||c.url,key=SUPABASE_KEY||c.key;
+  $('url').value=url||'';$('key').value=key||'';
+  if(!url||!key)return;
+  if(secret(key))return say('That is a secret key. Use the publishable key only.');
+  if(!window.supabase)return say('Cloud library did not load. You can keep working offline; reload when online.');
+  try{
+    sb=window.supabase.createClient(url,key);
+    sb.auth.onAuthStateChange((ev,s)=>setTimeout(()=>{if(s||ev==='SIGNED_OUT'||(ev==='INITIAL_SESSION'&&navigator.onLine))setUser(s?.user)},0));
+  }catch(e){say('Connection setup failed: '+e.message)}
+}
+function secret(k){
+  if(k.startsWith('sb_secret_'))return true;
+  try{return JSON.parse(atob(k.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).role==='service_role'}catch{return false}
+}
+
+$('cfgForm').onsubmit=e=>{
+  e.preventDefault();const url=$('url').value.trim().replace(/\/+$/,''),key=$('key').value.trim();
+  if(!url.startsWith('https://'))return say('Project URL must start with https://');
+  if(secret(key))return say('Never use a secret or service_role key here.');
+  write('sh_cfg',{url,key});location.reload();
+};
+$('sqlBtn').onclick=async()=>{const s=$('sql').textContent;try{await navigator.clipboard.writeText(s);say('SQL copied.')}catch{prompt('Copy this SQL',s)}};
+
+$('authForm').onsubmit=async e=>{
+  e.preventDefault();
+  if(!sb)return say('Open "Supabase setup" and save your URL and key first.');
+  const up=e.submitter?.value==='up',btns=$('authForm').querySelectorAll('button');
+  btns.forEach(b=>b.disabled=true);say(up?'Creating account…':'Logging in…');
+  try{
+    const c={email:$('email').value.trim(),password:$('pass').value};
+    const r=await(up?sb.auth.signUp(c):sb.auth.signInWithPassword(c));
+    if(r.error)throw r.error;
+    $('pass').value='';
+    say(r.data.session?'Logged in.':'Check your email to confirm, then log in here.');
+  }catch(err){say(err.message)}
+  btns.forEach(b=>b.disabled=false);
+};
+$('outBtn').onclick=async()=>{
+  if((data.del.length||data.tx.some(x=>x.p))&&!confirm('Some changes are not synced yet. They stay on this device until you log in again. Log out?'))return;
+  try{if(sb){const {error}=await sb.auth.signOut({scope:'local'});if(error)throw error}setUser(null)}catch(e){say('Logout failed: '+e.message)}
+};
+
+$('txForm').onsubmit=e=>{
+  e.preventDefault();
+  const v=id=>$(id).value;
+  const t=clean({id:editId||uuid(),type:v('type'),item:v('item'),party:v('party'),category:v('cat')==='__new'?v('custom'):v('cat'),amount:v('amount'),tdate:v('date'),method:v('method'),notes:v('notes')});
+  if(!t)return say('Check the fields: text cannot be blank and the amount must be above zero.');
+  t.p=Date.now()+Math.random();
+  const i=data.tx.findIndex(x=>x.id===t.id);
+  i<0?data.tx.push(t):data.tx[i]=t;
+  save();resetForm();refresh();say('Transaction saved.');sync();
+};
+$('type').onchange=()=>fillCats();
+$('cat').onchange=()=>{const n=$('cat').value==='__new';$('customBox').hidden=!n;$('custom').required=n};
+$('cancel').onclick=resetForm;
+
+document.addEventListener('click',e=>{
+  const d=e.target.dataset;
+  if(d.edit){
+    const x=data.tx.find(x=>x.id===d.edit);if(!x)return;
+    editId=x.id;$('type').value=x.type;fillCats(x.category);
+    for(const [f,k] of [['item','item'],['party','party'],['amount','amount'],['date','tdate'],['method','method'],['notes','notes']])$(f).value=x[k];
+    $('formTitle').textContent='Edit transaction';$('cancel').hidden=false;$('txForm').scrollIntoView({behavior:'smooth'});
+  }
+  if(d.del&&confirm('Delete this transaction?')){
+    data.tx=data.tx.filter(x=>x.id!==d.del);
+    if(uid)data.del.push(d.del);
+    if(editId===d.del)resetForm();
+    save();refresh();say('Transaction deleted.');sync();
+  }
+  if(d.party!==undefined){$('q').value=d.party;$('fMonth').value=$('rMonth').value;$('fCat').value=$('fType').value='';render();$('hist').scrollIntoView({behavior:'smooth'})}
+  if(d.r){tab=d.r;[...$('tabs').children].forEach(b=>b.classList.toggle('on',b===e.target));render()}
+});
+['q','fCat','fMonth','fType','rMonth'].forEach(i=>$(i).oninput=render);
+$('clear').onclick=()=>{['q','fCat','fMonth','fType'].forEach(i=>$(i).value='');render()};
+
+function download(name,text,type){
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+const plain=()=>data.tx.map(({p,...x})=>x);
+$('json').onclick=()=>download(`hisaab-backup-${today()}.json`,JSON.stringify({app:'simple-hisaab',transactions:plain()},null,2),'application/json');
+$('csv').onclick=()=>{
+  const keys=['tdate','type','item','party','category','amount','method','notes'];
+  const cell=v=>{v=String(v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return `"${v.replace(/"/g,'""')}"`};
+  download(`hisaab-${today()}.csv`,'\ufeffDate,Type,Item,Person/Shop,Category,Amount,Method,Notes\r\n'+plain().map(x=>keys.map(k=>cell(x[k])).join(',')).join('\r\n'),'text/csv');
+};
+$('impBtn').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const j=JSON.parse(await f.text()),list=j.transactions||j;
+    if(!Array.isArray(list))throw new Error('This is not a Hisaab backup.');
+    const have=new Set(data.tx.map(x=>x.id));let added=0,bad=0;
+    for(const raw of list){
+      const t=raw&&clean(raw);
+      if(!t){bad++;continue}
+      if(have.has(t.id))continue;
+      have.add(t.id);t.p=Date.now()+Math.random();data.tx.push(t);data.del=data.del.filter(d=>d!==t.id);added++;
+    }
+    save();refresh();say(`Imported ${added}. Skipped ${list.length-added-bad} duplicates and ${bad} invalid.`);sync();
+  }catch(err){say('Import failed: '+err.message)}
+  e.target.value='';
+};
+
+$('syncBtn').onclick=()=>navigator.onLine?sync():say('You are offline. Changes will sync when you reconnect.');
+addEventListener('online',()=>sb?sync():location.reload());
+addEventListener('offline',ui);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
+
+load();resetForm();refresh();connect();
+</script>
+</body>
+</html>
